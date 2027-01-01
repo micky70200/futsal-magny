@@ -47,6 +47,23 @@ function computeStats(p){
   return stats.sort((a,b)=>b.pts-a.pts||(b.bp-b.bc)-(a.bp-a.bc)||b.bp-a.bp);
 }
 
+function magnyGoalTotals(){
+  const byPlayer={};
+  const byPlateau=state.plateaux.map(pl=>{
+    let buts=0;
+    pl.matches.forEach(m=>(m.events||[]).forEach(e=>{
+      if(e.kind==='But'){
+        buts++;
+        const k=`${e.player} (${pl.teams[e.team]||'Magny'})`;
+        byPlayer[k]=(byPlayer[k]||0)+1;
+      }
+    }));
+    return{id:pl.id,name:pl.name,date:pl.date,buts};
+  });
+  const scorers=Object.entries(byPlayer).sort((a,b)=>b[1]-a[1]);
+  return{byPlateau,scorers,total:byPlateau.reduce((s,x)=>s+x.buts,0)};
+}
+
 function go(p){page=p;render();scrollTo(0,0)}
 
 function render(){
@@ -56,19 +73,22 @@ function render(){
   let h='';
 
   if(page==='Plateaux'){
+    const mag=magnyGoalTotals();
     h=`<h2>Championnat · Plateaux</h2>
     <div class="card">
       <label>Nouveau plateau / week-end<input id="pName" placeholder="Ex: Plateau 2 · Luxeuil"></label>
       <label>Date<input id="pDate" type="date" value="2027-01-24"></label>
       <button id="addPlateau">Ajouter ce plateau</button>
       <button id="exportAll">Exporter JSON complet</button>
-    </div>`+state.plateaux.map(pl=>`
-      <div class="card">
+    </div>`+state.plateaux.map(pl=>{
+      const bPl=mag.byPlateau.find(x=>x.id===pl.id)?.buts||0;
+      return `<div class="card">
         <b>${safe(pl.name)}</b> <span class="muted">· ${safe(pl.date)}</span>
-        <p class="muted">Qualifiés cochés : ${pl.qualified.length ? pl.qualified.map(i=>safe(pl.teams[i])).join(', ') : 'aucun'}</p>
+        <p class="muted">Buts Magny sur ce plateau : <b>${bPl}</b> · Qualifiés : ${pl.qualified.length ? pl.qualified.map(i=>safe(pl.teams[i])).join(', ') : 'aucun'}</p>
         <button data-pick="${pl.id}">${pl.id===p.id?'Actif':'Sélectionner'}</button>
         ${state.plateaux.length>1?`<button data-delp="${pl.id}">Supprimer</button>`:''}
-      </div>`).join('');
+      </div>`;
+    }).join('');
   }
 
   if(page==='Équipes'){
@@ -79,7 +99,7 @@ function render(){
           <select data-letter="${i}"><option value="">Lettre</option>${LETTERS.map(l=>`<option ${p.letters[i]===l?'selected':''}>${l}</option>`).join('')}</select>
           <label><input type="checkbox" data-qual="${i}" ${p.qualified.includes(i)?'checked':''}> Qualifié</label>
         </div>`).join('')+`</div>`+
-      [0,1].map(i=>`<div class="card"><b>Effectif ${safe(p.teams[i])}</b><textarea data-roster="${i}" rows="5" style="width:100%">${safe((p.rosters[i]||[]).join('\n'))}</textarea><button data-save="${i}">Enregistrer</button></div>`).join('');
+      p.teams.map((t,i)=>/magny/i.test(t)?`<div class="card"><b>Effectif ${safe(t)}</b><textarea data-roster="${i}" rows="5" style="width:100%">${safe((p.rosters[i]||[]).join('\n'))}</textarea><button data-save="${i}">Enregistrer</button></div>`:'').join('');
   }
 
   if(page==='Matchs'){
@@ -91,16 +111,22 @@ function render(){
           <label>Score 1<input type="number" min="0" max="99" data-score="${i}:x" value="${m.x}"></label>
           <label>Score 2<input type="number" min="0" max="99" data-score="${i}:y" value="${m.y}"></label>
         </div>
-        ${m.a<2||m.b<2?`<button data-event="${i}">Buteurs / cartons (${m.events.length})</button>`:''}
+        ${/magny/i.test(p.teams[m.a])||/magny/i.test(p.teams[m.b])?`<button data-event="${i}">Buteurs / cartons (${m.events.length})</button>`:''}
       </div>`).join('');
   }
 
   if(page==='Classement'){
     const stats=computeStats(p);
-    const ev=p.matches.flatMap(m=>m.events||[]);
+    const mag=magnyGoalTotals();
+    const rostersMag=p.teams.map((t,i)=>/magny/i.test(t)?`<b>${safe(t)} :</b> ${safe((p.rosters[i]||[]).join(', ')||'aucun joueur')}`:'').filter(Boolean);
     h=`<h2>Classement · ${safe(p.name)}</h2><div class="card scroll"><table><tr><th>Équipe</th><th>J</th><th>V</th><th>N</th><th>D</th><th>BP</th><th>BC</th><th>Pts</th><th>Q</th></tr>`+
       stats.map(s=>`<tr><td>${safe(s.t)}</td><td>${s.j}</td><td>${s.v}</td><td>${s.n}</td><td>${s.d}</td><td>${s.bp}</td><td>${s.bc}</td><td><b>${s.pts}</b></td><td>${p.qualified.includes(s.idx)?'✅':''}</td></tr>`).join('')+
-      `</table></div><h2>Stats Magny</h2>`+[0,1].map(i=>`<div class="card"><b>${safe(p.teams[i])}</b> — ${stats.find(s=>s.idx===i)?.bp||0} buts<br>${ev.filter(e=>e.team===i).map(e=>`${safe(e.player)} (${safe(e.kind)}${e.minute?` ${e.minute}'`:''})`).join(', ')||'Aucun événement'}</div>`).join('');
+      `</table></div>
+      <div class="card"><b>Effectif groupe Magny</b><br>${rostersMag.join('<br>')||'Aucun effectif saisi'}</div>
+      <div class="card"><b>Buts Magny par plateau (Total : ${mag.total})</b><br>`+
+      mag.byPlateau.map(x=>`${safe(x.name)} : <b>${x.buts}</b>`).join(' · ')+
+      `<hr><b>Buteurs cumulés</b><br>`+
+      (mag.scorers.map(([k,n])=>`${safe(k)} : <b>${n}</b>`).join(' · ')||'Aucun but enregistré')+`</div>`;
   }
 
   main.innerHTML=h;
@@ -149,21 +175,24 @@ function render(){
 }
 
 function events(idx){
-  const p=cur(),m=p.matches[idx],eligible=[m.a,m.b].filter(n=>n<2);
+  const p=cur(),m=p.matches[idx],eligible=[m.a,m.b].filter(n=>/magny/i.test(p.teams[n]));
+  const rosterOptions=eligible.flatMap(n=>(p.rosters[n]||[]).map(name=>`<option value="${safe(name)}">${safe(name)} (${safe(p.teams[n])})</option>`));
   main.innerHTML=`<button id="back">Retour aux matchs</button><h2>Match ${idx+1} (${ORDER_LABELS[idx]})</h2>
     <div class="card">
       <label>Équipe<select id="team">${eligible.map(n=>`<option value="${n}">${safe(p.teams[n])}</option>`).join('')}</select></label>
+      ${rosterOptions.length?`<label>Joueur de l'effectif<select id="rosterPick"><option value="">-- Saisie libre --</option>${rosterOptions.join('')}</select></label>`:''}
       <label>Joueur<input id="player" placeholder="Nom"></label>
       <label>Événement<select id="kind"><option>But</option><option>Carton jaune</option><option>Carton rouge</option></select></label>
-      <label>Minute<input id="minute" type="number" min="0" max="20"></label>
       <button id="add">Ajouter</button>
     </div>
-    <div class="card">${m.events.map((e,j)=>`<div class="row"><span>${safe(e.player)} · ${safe(e.kind)} · ${e.minute||'?'}'</span><button data-del="${j}">Retirer</button></div>`).join('')}</div>`;
+    <div class="card">${m.events.map((e,j)=>`<div class="row"><span>${safe(e.player)} · ${safe(e.kind)}</span><button data-del="${j}">Retirer</button></div>`).join('')}</div>`;
   document.getElementById('back').onclick=()=>go('Matchs');
+  const pick=document.getElementById('rosterPick');
+  if(pick)pick.onchange=()=>{if(pick.value)document.getElementById('player').value=pick.value};
   document.getElementById('add').onclick=()=>{
-    const player=document.getElementById('player').value.trim(),minute=document.getElementById('minute').value;
+    const player=document.getElementById('player').value.trim();
     if(!player){alert('Indique un joueur');return}
-    m.events.push({team:+document.getElementById('team').value,player,kind:document.getElementById('kind').value,minute});
+    m.events.push({team:+document.getElementById('team').value,player,kind:document.getElementById('kind').value});
     save();events(idx);
   };
   main.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{m.events.splice(+b.dataset.del,1);save();events(idx)});
